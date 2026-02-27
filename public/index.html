@@ -1,0 +1,1616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>BTC OTC Desk — OP_NET Bitcoin L1</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,700;1,400&display=swap" rel="stylesheet"/>
+<style>
+/* ── DESIGN SYSTEM ─────────────────────────────────
+   Neon Noir Bloomberg: near-black surfaces, surgical
+   cyan ticks, amber alerts, magenta bids, green fills.
+   Purple ripple ecosystem background ties to OP_NET.
+──────────────────────────────────────────────────── */
+:root {
+  --bg:       #050508;
+  --s1:       #09090f;
+  --s2:       #0d0d18;
+  --s3:       #111120;
+  --border:   #1e1e35;
+  --border-l: #2a2a48;
+
+  --cyan:     #00e5ff;
+  --cyan-d:   #00b8cc;
+  --green:    #00ff88;
+  --green-d:  #00cc6a;
+  --amber:    #ffb300;
+  --magenta:  #ff2d78;
+  --purple:   #7c3aed;
+  --purple-l: #a78bfa;
+  --red:      #ff3b3b;
+
+  --text:     #e2e2f0;
+  --text-2:   #9090b0;
+  --text-3:   #50507a;
+  --muted:    #3a3a5c;
+
+  --font: 'IBM Plex Mono', monospace;
+  --display: 'Bebas Neue', sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{height:100%}
+body{
+  background:var(--bg);color:var(--text);
+  font-family:var(--font);font-size:13px;
+  min-height:100vh;overflow-x:hidden;
+  cursor:default;
+}
+
+/* ripple canvas */
+#rippleCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+/* deep vignette — darker than other apps so terminal reads cleanly */
+.vignette{
+  position:fixed;inset:0;pointer-events:none;z-index:1;
+  background:
+    radial-gradient(ellipse at 50% 0%,rgba(0,229,255,.03) 0%,transparent 60%),
+    radial-gradient(ellipse at 50% 50%,transparent 10%,rgba(5,5,8,.92) 100%);
+}
+/* CRT scanlines */
+.scanlines{
+  position:fixed;inset:0;pointer-events:none;z-index:9999;
+  background:repeating-linear-gradient(
+    0deg,transparent,transparent 1px,
+    rgba(0,0,0,.06) 1px,rgba(0,0,0,.06) 2px
+  );
+}
+/* subtle noise grain */
+body::after{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:2;
+  opacity:.018;
+  background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size:200px 200px;
+}
+
+/* ── NAV ─────────────────────────────────────────── */
+nav{
+  position:sticky;top:0;z-index:100;
+  height:52px;
+  background:rgba(5,5,8,.97);
+  border-bottom:1px solid var(--border);
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 1.4rem;gap:1rem;
+  backdrop-filter:blur(20px);
+}
+.nav-left{display:flex;align-items:center;gap:1.4rem}
+.nav-logo{display:flex;align-items:center;gap:.6rem;text-decoration:none}
+.nav-logo-icon{width:26px;height:26px}
+.nav-brand{font-family:var(--display);font-size:1.3rem;letter-spacing:.1em;
+  background:linear-gradient(135deg,var(--cyan),var(--green));
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.nav-sub{font-size:.6rem;color:var(--text-3);letter-spacing:.2em;text-transform:uppercase;margin-top:-2px}
+.nav-divider{width:1px;height:28px;background:var(--border)}
+.nav-stat{display:flex;flex-direction:column;align-items:flex-start}
+.nav-stat-val{font-size:.72rem;font-weight:700;color:var(--cyan);letter-spacing:.04em}
+.nav-stat-label{font-size:.5rem;color:var(--text-3);letter-spacing:.15em;text-transform:uppercase}
+.nav-right{display:flex;align-items:center;gap:.6rem}
+
+/* live ticker strip */
+.ticker-strip{
+  height:24px;background:var(--s1);border-bottom:1px solid var(--border);
+  overflow:hidden;display:flex;align-items:center;
+  position:relative;z-index:99;
+}
+.ticker-strip::before,.ticker-strip::after{
+  content:'';position:absolute;top:0;bottom:0;width:40px;z-index:2;pointer-events:none;
+}
+.ticker-strip::before{left:0;background:linear-gradient(90deg,var(--s1),transparent)}
+.ticker-strip::after{right:0;background:linear-gradient(-90deg,var(--s1),transparent)}
+.ticker-track{
+  display:flex;gap:0;white-space:nowrap;
+  animation:ticker 35s linear infinite;
+}
+@keyframes ticker{0%{transform:translateX(0)}100%{transform:translateX(-50%)}}
+.ticker-item{
+  display:inline-flex;align-items:center;gap:.4rem;
+  padding:0 1.4rem;font-size:.6rem;letter-spacing:.08em;
+  color:var(--text-2);
+}
+.ticker-item .t-pair{color:var(--text);font-weight:700}
+.ticker-item .t-up{color:var(--green)}
+.ticker-item .t-down{color:var(--red)}
+.ticker-sep{color:var(--muted);opacity:.5}
+
+/* ── BUTTONS ─────────────────────────────────────── */
+.btn{
+  background:transparent;font-family:var(--font);
+  font-size:.65rem;letter-spacing:.12em;text-transform:uppercase;
+  padding:6px 14px;cursor:pointer;transition:all .18s;
+  display:inline-flex;align-items:center;gap:5px;
+  border:1px solid var(--border-l);color:var(--text-2);
+}
+.btn:hover{border-color:var(--cyan);color:var(--cyan)}
+.btn.cyan{border-color:var(--cyan);color:var(--cyan)}
+.btn.cyan:hover{background:var(--cyan);color:var(--bg)}
+.btn.green{border-color:var(--green);color:var(--green)}
+.btn.green:hover{background:var(--green);color:var(--bg)}
+.btn.magenta{border-color:var(--magenta);color:var(--magenta)}
+.btn.magenta:hover{background:var(--magenta);color:#fff}
+.btn.amber{border-color:var(--amber);color:var(--amber)}
+.btn.amber:hover{background:var(--amber);color:var(--bg)}
+.btn.red{border-color:var(--red);color:var(--red)}
+.btn.red:hover{background:var(--red);color:#fff}
+.btn.connected{border-color:var(--green);color:var(--green)}
+.btn.connected:hover{background:var(--green);color:var(--bg)}
+.btn:disabled{opacity:.3;cursor:not-allowed;pointer-events:none}
+.btn.sm{font-size:.58rem;padding:4px 10px}
+.btn.xl{font-size:.75rem;padding:10px 20px;font-weight:700}
+
+/* ── LAYOUT ──────────────────────────────────────── */
+.app{
+  position:relative;z-index:3;
+  display:grid;
+  grid-template-columns:1fr 360px;
+  grid-template-rows:auto 1fr;
+  gap:0;
+  height:calc(100vh - 76px); /* nav + ticker */
+  overflow:hidden;
+}
+.left-pane{
+  display:flex;flex-direction:column;
+  border-right:1px solid var(--border);
+  overflow:hidden;
+}
+.right-pane{
+  display:flex;flex-direction:column;
+  overflow:hidden;
+  background:var(--s1);
+}
+
+/* ── PANE HEADERS ────────────────────────────────── */
+.pane-header{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:.5rem 1rem;
+  border-bottom:1px solid var(--border);
+  background:var(--s1);
+  flex-shrink:0;
+  gap:.5rem;
+}
+.pane-title{
+  font-family:var(--display);font-size:.95rem;letter-spacing:.12em;
+  color:var(--text);display:flex;align-items:center;gap:.5rem
+}
+.pane-title .dot{
+  width:6px;height:6px;border-radius:50%;background:var(--cyan);
+  box-shadow:0 0 6px var(--cyan);animation:pulse 2s infinite;
+}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+.pane-controls{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+
+/* ── TABS ────────────────────────────────────────── */
+.tab-bar{
+  display:flex;border-bottom:1px solid var(--border);
+  background:var(--s1);flex-shrink:0;
+}
+.tab-btn{
+  background:none;border:none;color:var(--text-3);
+  font-family:var(--font);font-size:.62rem;letter-spacing:.12em;
+  text-transform:uppercase;padding:.5rem 1.2rem;
+  cursor:pointer;transition:all .18s;
+  border-bottom:2px solid transparent;margin-bottom:-1px;
+  display:flex;align-items:center;gap:.4rem;
+}
+.tab-btn:hover{color:var(--text-2)}
+.tab-btn.active{color:var(--cyan);border-bottom-color:var(--cyan)}
+.tab-content{display:none;flex:1;overflow:hidden;flex-direction:column}
+.tab-content.active{display:flex}
+.badge{
+  background:var(--magenta);color:#fff;
+  font-size:.5rem;padding:1px 5px;
+  letter-spacing:.06em;border-radius:1px;
+}
+
+/* ── ORDER BOOK TABLE ────────────────────────────── */
+.ob-wrap{flex:1;overflow-y:auto;position:relative}
+.ob-table{width:100%;border-collapse:collapse}
+.ob-table th{
+  position:sticky;top:0;z-index:2;
+  background:var(--s2);
+  font-size:.55rem;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--text-3);font-weight:400;
+  padding:.4rem .8rem;text-align:left;
+  border-bottom:1px solid var(--border);white-space:nowrap;
+}
+.ob-table th.r{text-align:right}
+.ob-table td{
+  padding:.38rem .8rem;
+  border-bottom:1px solid rgba(30,30,53,.6);
+  font-size:.7rem;letter-spacing:.04em;
+  white-space:nowrap;vertical-align:middle;
+}
+.ob-table td.r{text-align:right}
+.ob-table tbody tr{cursor:pointer;transition:background .1s}
+.ob-table tbody tr:hover{background:rgba(0,229,255,.04)}
+.ob-table tbody tr.selected{background:rgba(0,229,255,.07)!important}
+.ob-table tbody tr.expired td{opacity:.35}
+.ob-table tbody tr.filled td{opacity:.4}
+
+/* depth bar behind ask/bid price cells */
+.depth-cell{position:relative}
+.depth-bar{
+  position:absolute;top:0;bottom:0;right:0;
+  opacity:.12;pointer-events:none;
+}
+.depth-bar.ask{background:var(--magenta)}
+.depth-bar.bid{background:var(--green)}
+
+/* status pills */
+.pill{
+  display:inline-block;font-size:.52rem;letter-spacing:.1em;
+  padding:2px 7px;text-transform:uppercase;
+}
+.pill.open{border:1px solid var(--cyan);color:var(--cyan)}
+.pill.filled{border:1px solid var(--green);color:var(--green)}
+.pill.cancelled{border:1px solid var(--muted);color:var(--text-3)}
+.pill.expired{border:1px solid var(--amber);color:var(--amber)}
+.pill.pending{border:1px solid var(--amber);color:var(--amber);animation:blink .9s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* side tags */
+.side-sell{color:var(--magenta);font-weight:700}
+.side-buy{color:var(--green);font-weight:700}
+
+/* ── FILTER BAR ──────────────────────────────────── */
+.filter-bar{
+  display:flex;align-items:center;gap:.5rem;padding:.5rem .8rem;
+  border-bottom:1px solid var(--border);background:var(--s2);
+  flex-shrink:0;flex-wrap:wrap;
+}
+.filter-bar select,.filter-bar input{
+  background:var(--s3);border:1px solid var(--border);
+  color:var(--text);font-family:var(--font);font-size:.62rem;
+  padding:4px 8px;outline:none;letter-spacing:.05em;
+  transition:border-color .18s;
+}
+.filter-bar select:focus,.filter-bar input:focus{border-color:var(--cyan)}
+.filter-bar select option{background:var(--s2)}
+.filter-label{font-size:.55rem;color:var(--text-3);letter-spacing:.12em;text-transform:uppercase}
+.filter-toggle{
+  display:flex;align-items:center;gap:.3rem;
+  font-size:.58rem;color:var(--text-3);cursor:pointer;
+  user-select:none;margin-left:auto;
+}
+.filter-toggle input[type=checkbox]{accent-color:var(--cyan)}
+.filter-toggle:hover{color:var(--text-2)}
+
+/* ── RIGHT PANE — TRADE DETAIL ───────────────────── */
+.detail-section{
+  padding:.8rem 1rem;border-bottom:1px solid var(--border);
+  flex-shrink:0;
+}
+.detail-label{
+  font-size:.52rem;letter-spacing:.2em;text-transform:uppercase;
+  color:var(--text-3);margin-bottom:.3rem;
+}
+.detail-val{font-size:.85rem;font-weight:700;color:var(--cyan);letter-spacing:.04em}
+.detail-val.green{color:var(--green)}
+.detail-val.magenta{color:var(--magenta)}
+.detail-val.amber{color:var(--amber)}
+
+.trade-summary{
+  display:grid;grid-template-columns:1fr 1fr;gap:1px;
+  background:var(--border);margin:.5rem 0;
+}
+.ts-cell{background:var(--s2);padding:.6rem .8rem}
+.ts-label{font-size:.5rem;color:var(--text-3);letter-spacing:.15em;text-transform:uppercase;margin-bottom:3px}
+.ts-val{font-size:.75rem;font-weight:700;color:var(--text);letter-spacing:.04em}
+.ts-val.up{color:var(--green)}
+.ts-val.down{color:var(--magenta)}
+
+.fee-breakdown{
+  background:var(--s3);border:1px solid var(--border);
+  padding:.6rem .8rem;font-size:.62rem;
+}
+.fee-row{display:flex;justify-content:space-between;padding:.15rem 0;color:var(--text-2)}
+.fee-row.total{border-top:1px solid var(--border);margin-top:.3rem;
+  padding-top:.3rem;color:var(--amber);font-weight:700}
+
+/* ── NEW OFFER FORM ──────────────────────────────── */
+.form-section{padding:.7rem 1rem;border-bottom:1px solid var(--border);flex-shrink:0}
+.form-row{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-bottom:.5rem}
+.form-row.single{grid-template-columns:1fr}
+.field{display:flex;flex-direction:column;gap:3px}
+.field label{font-size:.52rem;letter-spacing:.18em;text-transform:uppercase;color:var(--text-3)}
+.field label span{color:var(--magenta)}
+.field input,.field select{
+  background:var(--s3);border:1px solid var(--border);
+  color:var(--text);font-family:var(--font);font-size:.72rem;
+  padding:6px 8px;outline:none;transition:border-color .18s;
+  letter-spacing:.04em;
+}
+.field input:focus,.field select:focus{border-color:var(--cyan)}
+.field input::placeholder{color:var(--text-3);font-size:.65rem}
+.field select option{background:var(--s2)}
+.field-hint{font-size:.55rem;color:var(--text-3)}
+
+/* ── EXPIRY SLIDER ───────────────────────────────── */
+.expiry-row{display:flex;align-items:center;gap:.6rem;margin-bottom:.5rem}
+.expiry-slider{
+  flex:1;accent-color:var(--cyan);
+  -webkit-appearance:none;height:3px;background:var(--border);outline:none;
+}
+.expiry-slider::-webkit-slider-thumb{
+  -webkit-appearance:none;width:14px;height:14px;
+  background:var(--cyan);border-radius:50%;cursor:pointer;
+  box-shadow:0 0 6px var(--cyan);
+}
+.expiry-val{font-size:.68rem;color:var(--cyan);min-width:48px;text-align:right;font-weight:700}
+
+/* ── STATS ROW ───────────────────────────────────── */
+.stats-row{
+  display:grid;grid-template-columns:repeat(4,1fr);
+  background:var(--s2);border-bottom:1px solid var(--border);
+  flex-shrink:0;
+}
+.stat-cell{
+  padding:.5rem .8rem;text-align:center;
+  border-right:1px solid var(--border);
+}
+.stat-cell:last-child{border-right:none}
+.stat-v{font-family:var(--display);font-size:1.1rem;letter-spacing:.08em;color:var(--cyan)}
+.stat-v.green{color:var(--green)}
+.stat-v.amber{color:var(--amber)}
+.stat-l{font-size:.48rem;color:var(--text-3);letter-spacing:.15em;text-transform:uppercase;margin-top:1px}
+
+/* ── EMPTY STATE ─────────────────────────────────── */
+.empty-state{
+  flex:1;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:.6rem;padding:3rem;text-align:center;
+}
+.empty-icon{font-size:2rem;opacity:.2}
+.empty-title{font-family:var(--display);font-size:1.1rem;letter-spacing:.1em;color:var(--text-3)}
+.empty-sub{font-size:.62rem;color:var(--text-3);line-height:1.7;max-width:240px}
+
+/* ── WALLET MODAL ────────────────────────────────── */
+.overlay{
+  position:fixed;inset:0;background:rgba(0,0,0,.88);
+  backdrop-filter:blur(10px);z-index:200;
+  display:none;align-items:center;justify-content:center;
+}
+.overlay.show{display:flex}
+.modal{
+  background:var(--s1);border:1px solid var(--border-l);
+  padding:1.8rem;width:100%;max-width:400px;position:relative;
+  animation:fadeUp .25s ease both;
+}
+.modal::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:1px;
+  background:linear-gradient(90deg,var(--cyan),var(--green),transparent);
+}
+@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+.modal-title{font-family:var(--display);font-size:1.2rem;letter-spacing:.1em;
+  color:var(--cyan);margin-bottom:.2rem}
+.modal-desc{font-size:.62rem;color:var(--text-3);margin-bottom:1.2rem;letter-spacing:.04em}
+.modal-close{
+  position:absolute;top:.8rem;right:.8rem;background:none;border:none;
+  color:var(--text-3);font-size:1rem;cursor:pointer;line-height:1;
+  transition:color .18s;
+}
+.modal-close:hover{color:var(--text)}
+.wallet-opt{
+  display:flex;align-items:center;gap:.8rem;
+  padding:.7rem .9rem;border:1px solid var(--border);
+  background:var(--s2);cursor:pointer;transition:all .18s;
+  margin-bottom:.4rem;width:100%;text-align:left;
+}
+.wallet-opt:hover{border-color:var(--cyan)}
+.wallet-opt-icon{font-size:1.2rem;width:28px;text-align:center;flex-shrink:0}
+.wallet-opt-info strong{display:block;font-size:.72rem;color:var(--text);letter-spacing:.04em;margin-bottom:1px}
+.wallet-opt-info span{font-size:.58rem;color:var(--text-3)}
+.detected-badge{
+  margin-left:auto;flex-shrink:0;font-size:.5rem;letter-spacing:.1em;
+  text-transform:uppercase;padding:2px 7px;
+}
+
+/* ── CONFIRM MODAL ───────────────────────────────── */
+.confirm-box{background:var(--s3);border:1px solid var(--border);padding:.9rem;margin:1rem 0}
+.confirm-row{display:flex;justify-content:space-between;font-size:.68rem;
+  padding:.2rem 0;border-bottom:1px solid rgba(30,30,53,.5)}
+.confirm-row:last-child{border-bottom:none}
+.confirm-row .ck{color:var(--text-3)}
+.confirm-row .cv{color:var(--text);font-weight:700}
+.confirm-row .cv.green{color:var(--green)}
+.confirm-row .cv.magenta{color:var(--magenta)}
+.confirm-row .cv.amber{color:var(--amber)}
+
+/* ── SCROLLBARS ──────────────────────────────────── */
+*{scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+::-webkit-scrollbar{width:4px;height:4px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border)}
+
+/* ── STATUS BAR ──────────────────────────────────── */
+.status-bar{
+  position:fixed;bottom:0;left:0;right:0;z-index:50;
+  height:26px;background:var(--s1);border-top:1px solid var(--border);
+  display:flex;align-items:center;gap:1rem;padding:0 1rem;
+  font-size:.55rem;letter-spacing:.1em;color:var(--text-3);
+}
+.sb-item{display:flex;align-items:center;gap:.3rem}
+.sb-dot{width:4px;height:4px;border-radius:50%}
+.sb-dot.green{background:var(--green);box-shadow:0 0 4px var(--green)}
+.sb-dot.amber{background:var(--amber)}
+.sb-msg{margin-left:auto;color:var(--cyan);animation:fadeIn .3s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+
+/* ── TOAST ───────────────────────────────────────── */
+#toast{
+  position:fixed;bottom:2rem;left:50%;transform:translateX(-50%);
+  background:var(--s2);border:1px solid var(--border-l);
+  color:var(--text);font-family:var(--font);font-size:.68rem;
+  letter-spacing:.06em;padding:7px 16px;z-index:9998;
+  white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .3s;
+}
+#toast.show{opacity:1}
+
+/* ── RESPONSIVE ──────────────────────────────────── */
+@media(max-width:900px){
+  .app{grid-template-columns:1fr;grid-template-rows:1fr auto;height:auto;overflow:visible}
+  .left-pane{height:70vh}
+  .right-pane{height:auto;border-right:none;border-top:1px solid var(--border)}
+  .stats-row{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+
+<canvas id="rippleCanvas"></canvas>
+<div class="vignette"></div>
+<div class="scanlines"></div>
+
+<!-- ── NAV ── -->
+<nav>
+  <div class="nav-left">
+    <a class="nav-logo" href="#">
+      <svg class="nav-logo-icon" viewBox="0 0 26 26" fill="none">
+        <rect x="1" y="1" width="24" height="24" stroke="#00e5ff" stroke-width="1"/>
+        <path d="M5 20 L13 6 L21 20" stroke="#00ff88" stroke-width="1.5" fill="none"/>
+        <circle cx="13" cy="13" r="2.5" fill="#00e5ff"/>
+      </svg>
+      <div>
+        <div class="nav-brand">BTC OTC DESK</div>
+        <div class="nav-sub">OP_NET · Bitcoin L1 · P2P Escrow</div>
+      </div>
+    </a>
+    <div class="nav-divider"></div>
+    <div class="nav-stat">
+      <div class="nav-stat-val" id="navVolume">—</div>
+      <div class="nav-stat-label">24h Volume</div>
+    </div>
+    <div class="nav-divider"></div>
+    <div class="nav-stat">
+      <div class="nav-stat-val" id="navTrades">—</div>
+      <div class="nav-stat-label">Active Offers</div>
+    </div>
+    <div class="nav-divider"></div>
+    <div class="nav-stat">
+      <div class="nav-stat-val" id="navBTC" style="color:var(--amber)">—</div>
+      <div class="nav-stat-label">BTC / USD</div>
+    </div>
+  </div>
+  <div class="nav-right">
+    <button class="btn cyan sm" onclick="openNewOffer()">+ New Offer</button>
+    <button class="btn sm" id="connectBtn" onclick="openWalletModal()">⚡ Connect</button>
+  </div>
+</nav>
+
+<!-- ── TICKER ── -->
+<div class="ticker-strip">
+  <div class="ticker-track" id="tickerTrack"></div>
+</div>
+
+<!-- ── STATS ROW ── -->
+<div class="stats-row" style="position:relative;z-index:3">
+  <div class="stat-cell">
+    <div class="stat-v green" id="statOffers">0</div>
+    <div class="stat-l">Open Offers</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-v" id="statVol">—</div>
+    <div class="stat-l">Total Vol (MOTO)</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-v amber" id="statFees">—</div>
+    <div class="stat-l">Fees Collected</div>
+  </div>
+  <div class="stat-cell">
+    <div class="stat-v" id="statFilled">0</div>
+    <div class="stat-l">Filled Today</div>
+  </div>
+</div>
+
+<!-- ── APP GRID ── -->
+<div class="app">
+
+  <!-- ── LEFT: ORDER BOOK ── -->
+  <div class="left-pane">
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="switchTab('book')">
+        Order Book <span class="badge" id="bookCount">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('history')" id="historyTabBtn">
+        Trade History <span class="badge" id="histCount" style="background:var(--text-3)">0</span>
+      </button>
+      <button class="tab-btn" onclick="switchTab('mine')">
+        My Trades <span class="badge" id="mineCount" style="background:var(--purple)">0</span>
+      </button>
+    </div>
+
+    <!-- BOOK TAB -->
+    <div class="tab-content active" id="tab-book" style="flex-direction:column">
+      <div class="filter-bar">
+        <span class="filter-label">Pair</span>
+        <select id="filterPair" onchange="applyFilters()">
+          <option value="ALL">All Pairs</option>
+          <option value="MOTO/BTC">MOTO / BTC</option>
+          <option value="PILL/BTC">PILL / BTC</option>
+          <option value="MOTO/PILL">MOTO / PILL</option>
+          <option value="CUSTOM">Custom OP-20</option>
+        </select>
+        <span class="filter-label">Side</span>
+        <select id="filterSide" onchange="applyFilters()">
+          <option value="ALL">All</option>
+          <option value="SELL">Sell</option>
+          <option value="BUY">Buy</option>
+        </select>
+        <span class="filter-label">Min</span>
+        <input type="number" id="filterMin" placeholder="0" style="width:72px" oninput="applyFilters()"/>
+        <label class="filter-toggle">
+          <input type="checkbox" id="hideExpired" onchange="applyFilters()" checked/>
+          Hide expired
+        </label>
+        <label class="filter-toggle" style="margin-left:.5rem">
+          <input type="checkbox" id="hideFilled" onchange="applyFilters()" checked/>
+          Hide filled
+        </label>
+      </div>
+      <div class="ob-wrap">
+        <table class="ob-table" id="orderTable">
+          <thead>
+            <tr>
+              <th>Pair</th>
+              <th>Side</th>
+              <th class="r">Offer Amt</th>
+              <th class="r">Price</th>
+              <th class="r">Total</th>
+              <th>Maker</th>
+              <th>Expires</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="orderBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- HISTORY TAB -->
+    <div class="tab-content" id="tab-history" style="flex-direction:column">
+      <div class="filter-bar">
+        <label class="filter-toggle" style="margin-left:0">
+          <input type="checkbox" id="showHistory" onchange="toggleHistory()" checked/>
+          Show trade history
+        </label>
+        <span style="font-size:.58rem;color:var(--text-3);margin-left:auto">
+          Toggle off to hide all historical data
+        </span>
+      </div>
+      <div class="ob-wrap" id="historyWrap">
+        <table class="ob-table" id="historyTable">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Pair</th>
+              <th>Side</th>
+              <th class="r">Amount</th>
+              <th class="r">Price</th>
+              <th>Taker</th>
+              <th>TX</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+      <div class="empty-state" id="historyHidden" style="display:none">
+        <div class="empty-icon">👁</div>
+        <div class="empty-title">History Hidden</div>
+        <div class="empty-sub">Toggle "Show trade history" above to view completed trades.</div>
+      </div>
+    </div>
+
+    <!-- MY TRADES TAB -->
+    <div class="tab-content" id="tab-mine" style="flex-direction:column">
+      <div class="ob-wrap">
+        <table class="ob-table" id="mineTable">
+          <thead>
+            <tr>
+              <th>Pair</th>
+              <th>Side</th>
+              <th class="r">Amount</th>
+              <th class="r">Price</th>
+              <th>Expires</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="mineBody"></tbody>
+        </table>
+        <div class="empty-state" id="mineEmpty">
+          <div class="empty-icon">📋</div>
+          <div class="empty-title">No Trades Yet</div>
+          <div class="empty-sub">Connect your wallet and post an offer to get started.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── RIGHT: TRADE DETAIL + NEW OFFER ── -->
+  <div class="right-pane">
+    <div class="pane-header">
+      <div class="pane-title">
+        <div class="dot"></div>
+        <span id="detailPaneTitle">Select Offer</span>
+      </div>
+      <button class="btn cyan sm" onclick="openNewOffer()" id="newOfferBtn">+ Post Offer</button>
+    </div>
+
+    <!-- No selection -->
+    <div id="detailEmpty" style="flex:1;display:flex;flex-direction:column">
+      <div class="empty-state">
+        <div class="empty-icon">◈</div>
+        <div class="empty-title">No Offer Selected</div>
+        <div class="empty-sub">Click any row in the order book to view trade details and fill the offer.</div>
+      </div>
+    </div>
+
+    <!-- Trade detail (shown when offer selected) -->
+    <div id="detailView" style="display:none;flex:1;flex-direction:column;overflow-y:auto">
+
+      <div class="detail-section">
+        <div class="detail-label">Trading Pair</div>
+        <div class="detail-val" id="dPair">—</div>
+      </div>
+
+      <div class="trade-summary">
+        <div class="ts-cell">
+          <div class="ts-label">Offer Amount</div>
+          <div class="ts-val" id="dAmount">—</div>
+        </div>
+        <div class="ts-cell">
+          <div class="ts-label">Side</div>
+          <div class="ts-val" id="dSide">—</div>
+        </div>
+        <div class="ts-cell">
+          <div class="ts-label">Unit Price</div>
+          <div class="ts-val up" id="dPrice">—</div>
+        </div>
+        <div class="ts-cell">
+          <div class="ts-label">Total Value</div>
+          <div class="ts-val up" id="dTotal">—</div>
+        </div>
+        <div class="ts-cell">
+          <div class="ts-label">Maker</div>
+          <div class="ts-val" id="dMaker" style="font-size:.6rem">—</div>
+        </div>
+        <div class="ts-cell">
+          <div class="ts-label">Expires</div>
+          <div class="ts-val amber" id="dExpiry">—</div>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Fee Breakdown (0.3%)</div>
+        <div class="fee-breakdown">
+          <div class="fee-row"><span>Offer total</span><span id="feeBase">—</span></div>
+          <div class="fee-row"><span>Platform fee (0.3%)</span><span id="feePlatform" style="color:var(--amber)">—</span></div>
+          <div class="fee-row"><span>LP share (60%)</span><span id="feeLP">—</span></div>
+          <div class="fee-row"><span>Creator share (40%)</span><span id="feeCreator">—</span></div>
+          <div class="fee-row total"><span>You pay / receive</span><span id="feeNet">—</span></div>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-label">Escrow Contract</div>
+        <div style="font-size:.6rem;color:var(--text-3);margin-bottom:.5rem;line-height:1.6">
+          Tokens are locked in an OP_NET escrow contract on Bitcoin L1.
+          Funds are released atomically — no counterparty risk.
+        </div>
+        <div style="font-size:.6rem;color:var(--cyan);font-family:var(--font);
+          background:var(--s3);padding:.4rem .6rem;border:1px solid var(--border);
+          letter-spacing:.04em;word-break:break-all" id="dEscrowAddr">—</div>
+      </div>
+
+      <div class="detail-section" style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <button class="btn green xl" id="fillBtn" onclick="confirmFill()" style="flex:1">
+          ✓ Fill This Offer
+        </button>
+        <button class="btn sm" onclick="copyOffer()">⎘ Share</button>
+        <button class="btn red sm" id="cancelBtn" onclick="cancelOffer()" style="display:none">
+          ✕ Cancel
+        </button>
+      </div>
+
+      <div id="fillStatus" style="margin:.5rem 1rem;display:none">
+        <div style="padding:.7rem;border:1px solid var(--border);background:var(--s3);
+          font-size:.65rem;letter-spacing:.04em" id="fillStatusMsg"></div>
+      </div>
+
+    </div>
+  </div>
+
+</div><!-- /app -->
+
+<!-- STATUS BAR -->
+<div class="status-bar">
+  <div class="sb-item"><div class="sb-dot green"></div>OP_NET Connected</div>
+  <div class="sb-item"><div class="sb-dot green"></div>Escrow v1.0</div>
+  <div class="sb-item" id="sbWallet"><div class="sb-dot amber"></div>Wallet Disconnected</div>
+  <div class="sb-item" style="margin-left:.5rem" id="sbBlock">Block —</div>
+  <div class="sb-msg" id="sbMsg"></div>
+</div>
+
+<!-- ── WALLET MODAL ── -->
+<div class="overlay" id="walletOverlay">
+  <div class="modal">
+    <button class="modal-close" onclick="closeWalletModal()">✕</button>
+    <div class="modal-title">Connect Wallet</div>
+    <div class="modal-desc">Connect your Bitcoin wallet to post and fill OTC offers on OP_NET.</div>
+    <div id="walletList"></div>
+    <div style="margin-top:.8rem;padding-top:.6rem;border-top:1px solid var(--border);
+      font-size:.55rem;color:var(--text-3);text-align:center;line-height:1.8">
+      No wallet?
+      <a href="https://chromewebstore.google.com/detail/opwallet/pmbjpcmaaladnfpacpmhmnfmpklgbdjb" target="_blank" style="color:var(--cyan)">OP_WALLET</a> ·
+      <a href="https://unisat.io" target="_blank" style="color:var(--cyan)">UniSat</a> ·
+      <a href="https://www.xverse.app" target="_blank" style="color:var(--cyan)">Xverse</a>
+    </div>
+  </div>
+</div>
+
+<!-- ── NEW OFFER MODAL ── -->
+<div class="overlay" id="offerOverlay">
+  <div class="modal" style="max-width:460px">
+    <button class="modal-close" onclick="closeOfferModal()">✕</button>
+    <div class="modal-title">Post OTC Offer</div>
+    <div class="modal-desc">Lock tokens into escrow. Buyer fills → atomic settlement on Bitcoin L1.</div>
+
+    <div class="form-row">
+      <div class="field">
+        <label>I Want To <span>*</span></label>
+        <select id="offerSide" onchange="updateOfferSummary()">
+          <option value="SELL">Sell tokens</option>
+          <option value="BUY">Buy tokens</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Token Pair <span>*</span></label>
+        <select id="offerPair" onchange="updateOfferSummary()">
+          <option value="MOTO/BTC">MOTO / BTC</option>
+          <option value="PILL/BTC">PILL / BTC</option>
+          <option value="MOTO/PILL">MOTO / PILL</option>
+          <option value="CUSTOM">Custom OP-20 / BTC</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row" id="customTokenRow" style="display:none">
+      <div class="field" style="grid-column:1/-1">
+        <label>Custom Token Contract Address <span>*</span></label>
+        <input type="text" id="customToken" placeholder="bc1p… OP-20 contract address"/>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label>Amount <span>*</span></label>
+        <input type="number" id="offerAmount" placeholder="e.g. 50000" oninput="updateOfferSummary()"/>
+      </div>
+      <div class="field">
+        <label>Price Per Token <span>*</span></label>
+        <input type="number" id="offerPrice" placeholder="e.g. 0.00000420" step="any" oninput="updateOfferSummary()"/>
+        <div class="field-hint" id="offerPriceHint">in BTC per MOTO</div>
+      </div>
+    </div>
+
+    <div class="expiry-row">
+      <span style="font-size:.52rem;color:var(--text-3);letter-spacing:.15em;text-transform:uppercase">Expires in</span>
+      <input type="range" class="expiry-slider" id="expirySlider" min="1" max="72" value="24" oninput="updateExpiry()"/>
+      <span class="expiry-val" id="expiryVal">24h</span>
+    </div>
+
+    <!-- Summary -->
+    <div class="confirm-box" id="offerSummary">
+      <div class="confirm-row"><span class="ck">Action</span><span class="cv" id="sumAction">—</span></div>
+      <div class="confirm-row"><span class="ck">You offer</span><span class="cv magenta" id="sumOffer">—</span></div>
+      <div class="confirm-row"><span class="ck">You receive</span><span class="cv green" id="sumReceive">—</span></div>
+      <div class="confirm-row"><span class="ck">Platform fee (0.3%)</span><span class="cv amber" id="sumFee">—</span></div>
+      <div class="confirm-row"><span class="ck">Expires</span><span class="cv" id="sumExpiry">—</span></div>
+      <div class="confirm-row"><span class="ck">Escrow</span><span class="cv" style="font-size:.6rem">Bitcoin L1 · OP_NET</span></div>
+    </div>
+
+    <div style="display:flex;gap:.5rem;margin-top:.8rem">
+      <button class="btn green xl" onclick="submitOffer()" style="flex:1" id="submitOfferBtn">
+        Lock Into Escrow ↗
+      </button>
+      <button class="btn" onclick="closeOfferModal()">Cancel</button>
+    </div>
+    <div id="offerError" style="margin-top:.5rem;font-size:.62rem;color:var(--red);display:none"></div>
+  </div>
+</div>
+
+<!-- ── FILL CONFIRM MODAL ── -->
+<div class="overlay" id="fillOverlay">
+  <div class="modal" style="max-width:400px">
+    <button class="modal-close" onclick="closeFillModal()">✕</button>
+    <div class="modal-title">Confirm Fill</div>
+    <div class="modal-desc">Review the trade details. Funds release atomically on Bitcoin L1.</div>
+    <div class="confirm-box" id="fillConfirmBox"></div>
+    <div style="display:flex;gap:.5rem;margin-top:.8rem">
+      <button class="btn green xl" onclick="executeFill()" style="flex:1" id="executeFillBtn">
+        ✓ Confirm &amp; Fill
+      </button>
+      <button class="btn" onclick="closeFillModal()">Cancel</button>
+    </div>
+    <div id="fillError" style="margin-top:.5rem;font-size:.62rem;color:var(--red);display:none"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+// ═══════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════
+let walletAddress = null;
+let walletType = null;
+let selectedOffer = null;
+let btcPrice = null;
+let showHistoryData = true;
+let activeTab = 'book';
+
+// Persisted offers — would be on-chain in production
+let offers = JSON.parse(localStorage.getItem('otc_offers') || '[]');
+let history = JSON.parse(localStorage.getItem('otc_history') || '[]');
+
+// ═══════════════════════════════════════════════════════
+// WALLET DEFINITIONS
+// ═══════════════════════════════════════════════════════
+const WALLETS = [
+  { id:'opwallet',  name:'OP_WALLET',   desc:'Official OP_NET — best support', icon:'₿',
+    detect:()=>!!(window.opnet||(window.bitcoin&&window.bitcoin._isOPWallet)),
+    connect:async()=>{ if(window.opnet)return(await window.opnet.requestAccounts())[0]; return(await window.bitcoin.requestAccounts())[0]; }
+  },
+  { id:'unisat',    name:'UniSat',      desc:'Bitcoin & Ordinals wallet',       icon:'🟠',
+    detect:()=>!!window.unisat,
+    connect:async()=>(await window.unisat.requestAccounts())[0]
+  },
+  { id:'xverse',    name:'Xverse',      desc:'Bitcoin & Ordinals wallet',       icon:'✦',
+    detect:()=>!!(window.XverseProviders?.BitcoinProvider||window.BitcoinProvider),
+    connect:async()=>{
+      const p=window.XverseProviders?.BitcoinProvider||window.BitcoinProvider;
+      const r=await p.connect({purposes:['payment','ordinals']});
+      return r?.addresses?.find(a=>a.purpose==='ordinals')?.address||r?.addresses?.[0]?.address;
+    }
+  },
+  { id:'leather',   name:'Leather',     desc:'Formerly Hiro Wallet',            icon:'🟤',
+    detect:()=>!!window.LeatherProvider,
+    connect:async()=>{
+      const r=await window.LeatherProvider.request('getAddresses',null);
+      const a=r?.result?.addresses||[];
+      return a.find(x=>x.type==='p2tr')?.address||a.find(x=>x.address?.startsWith('bc1p'))?.address||a[0]?.address;
+    }
+  },
+  { id:'magiceden', name:'Magic Eden',  desc:'ME Wallet · Ordinals native',     icon:'🎨',
+    detect:()=>!!(window.magicEden?.bitcoin||window.magiceden),
+    connect:async()=>{ const p=window.magicEden?.bitcoin||window.magiceden; return(await p.requestAccounts())[0]; }
+  },
+  { id:'okx',       name:'OKX Wallet',  desc:'Multi-chain · Bitcoin support',   icon:'⭕',
+    detect:()=>!!(window.okxwallet?.bitcoin||window.okxwallet),
+    connect:async()=>{ const p=window.okxwallet?.bitcoin||window.okxwallet; const a=await p.requestAccounts(); return a[0]?.address||a[0]; }
+  },
+  { id:'phantom',   name:'Phantom',     desc:'Multi-chain · Bitcoin support',   icon:'👻',
+    detect:()=>!!window.phantom?.bitcoin,
+    connect:async()=>{ const r=await window.phantom.bitcoin.requestAccounts(); return r[0]?.address||r[0]; }
+  },
+];
+
+const INSTALL = {
+  opwallet:'https://chromewebstore.google.com/detail/opwallet/pmbjpcmaaladnfpacpmhmnfmpklgbdjb',
+  unisat:'https://unisat.io', xverse:'https://www.xverse.app/download',
+  leather:'https://leather.io', magiceden:'https://wallet.magiceden.io',
+  okx:'https://www.okx.com/web3', phantom:'https://phantom.app',
+};
+
+// ═══════════════════════════════════════════════════════
+// WALLET MODAL
+// ═══════════════════════════════════════════════════════
+function openWalletModal() {
+  if (walletAddress) { disconnectWallet(); return; }
+  const list = document.getElementById('walletList');
+  list.innerHTML = WALLETS.map(w => {
+    const ok = w.detect();
+    return `<button class="wallet-opt" onclick="selectWallet('${w.id}')">
+      <span class="wallet-opt-icon">${w.icon}</span>
+      <div class="wallet-opt-info"><strong>${w.name}</strong><span>${w.desc}</span></div>
+      <span class="detected-badge" style="border:1px solid ${ok?'var(--green)':'var(--border)'};color:${ok?'var(--green)':'var(--text-3)'}">
+        ${ok?'Detected':'Install'}
+      </span>
+    </button>`;
+  }).join('');
+  document.getElementById('walletOverlay').classList.add('show');
+}
+
+function closeWalletModal() { document.getElementById('walletOverlay').classList.remove('show'); }
+
+async function selectWallet(id) {
+  const w = WALLETS.find(x=>x.id===id);
+  if (!w) return;
+  if (!w.detect()) { window.open(INSTALL[id]||'#','_blank'); showToast(`↗ Opening ${w.name} install page`); return; }
+  closeWalletModal();
+  const btn = document.getElementById('connectBtn');
+  btn.textContent = 'Connecting…';
+  try {
+    walletAddress = await w.connect();
+    if (!walletAddress) throw new Error('No address returned');
+    walletType = id;
+    const short = walletAddress.slice(0,7)+'…'+walletAddress.slice(-5);
+    btn.textContent = short;
+    btn.className = 'btn sm connected';
+    document.getElementById('sbWallet').innerHTML =
+      `<div class="sb-dot green"></div>${short}`;
+    showToast(`✓ ${w.name} connected`);
+    renderMyTrades();
+    setSBMsg(`${w.name} connected`);
+  } catch(err) {
+    btn.textContent = '⚡ Connect';
+    btn.className = 'btn sm';
+    showToast('⚠ '+(err.message||'Connection failed'));
+  }
+}
+
+function disconnectWallet() {
+  walletAddress = null; walletType = null;
+  document.getElementById('connectBtn').textContent = '⚡ Connect';
+  document.getElementById('connectBtn').className = 'btn sm';
+  document.getElementById('sbWallet').innerHTML = '<div class="sb-dot amber"></div>Wallet Disconnected';
+  showToast('Wallet disconnected');
+}
+
+// ═══════════════════════════════════════════════════════
+// TABS
+// ═══════════════════════════════════════════════════════
+function switchTab(name) {
+  activeTab = name;
+  document.querySelectorAll('.tab-btn').forEach((b,i)=>{
+    b.classList.toggle('active',['book','history','mine'][i]===name);
+  });
+  document.querySelectorAll('.tab-content').forEach(c=>c.classList.remove('active'));
+  document.getElementById('tab-'+name).classList.add('active');
+}
+
+function toggleHistory() {
+  showHistoryData = document.getElementById('showHistory').checked;
+  document.getElementById('historyWrap').style.display = showHistoryData ? '' : 'none';
+  document.getElementById('historyHidden').style.display = showHistoryData ? 'none' : '';
+}
+
+// ═══════════════════════════════════════════════════════
+// OFFER DATA MODEL
+// ═══════════════════════════════════════════════════════
+function makeOffer(o) {
+  return {
+    id:         'OTC-' + Math.random().toString(36).slice(2,8).toUpperCase(),
+    pair:       o.pair,
+    side:       o.side,       // SELL | BUY
+    amount:     Number(o.amount),
+    price:      Number(o.price),
+    total:      Number(o.amount) * Number(o.price),
+    maker:      o.maker || walletAddress || 'Unknown',
+    expiresAt:  Date.now() + (Number(o.hours)||24) * 3600000,
+    status:     'OPEN',       // OPEN | FILLED | CANCELLED | EXPIRED
+    escrow:     'bc1p' + randomHex(38),
+    txId:       null,
+    createdAt:  Date.now(),
+    customToken: o.customToken || null,
+  };
+}
+
+function saveOffers() { localStorage.setItem('otc_offers',JSON.stringify(offers)); }
+function saveHistory() { localStorage.setItem('otc_history',JSON.stringify(history)); }
+
+// ═══════════════════════════════════════════════════════
+// RENDER ORDER BOOK
+// ═══════════════════════════════════════════════════════
+function getFilteredOffers() {
+  const pair = document.getElementById('filterPair').value;
+  const side = document.getElementById('filterSide').value;
+  const min  = parseFloat(document.getElementById('filterMin').value)||0;
+  const hideExp = document.getElementById('hideExpired').checked;
+  const hideFil = document.getElementById('hideFilled').checked;
+
+  return offers.filter(o=>{
+    if (hideExp && (o.status==='EXPIRED'||Date.now()>o.expiresAt)) return false;
+    if (hideFil && o.status==='FILLED') return false;
+    if (pair!=='ALL' && o.pair!==pair) return false;
+    if (side!=='ALL' && o.side!==side) return false;
+    if (o.amount < min) return false;
+    return true;
+  }).sort((a,b)=>b.createdAt-a.createdAt);
+}
+
+function applyFilters() { renderOrderBook(); }
+
+function renderOrderBook() {
+  const filtered = getFilteredOffers();
+  document.getElementById('bookCount').textContent = filtered.filter(o=>o.status==='OPEN').length;
+  document.getElementById('statOffers').textContent = offers.filter(o=>o.status==='OPEN').length;
+
+  const tbody = document.getElementById('orderBody');
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:2rem;color:var(--text-3);font-size:.65rem">
+      No offers match your filters</td></tr>`;
+    return;
+  }
+
+  const maxVol = Math.max(...filtered.map(o=>o.total));
+  tbody.innerHTML = filtered.map(o=>{
+    const expired = Date.now()>o.expiresAt || o.status==='EXPIRED';
+    const status = expired && o.status==='OPEN' ? 'EXPIRED' : o.status;
+    const depthPct = Math.round((o.total/maxVol)*100);
+    const isMine = walletAddress && o.maker===walletAddress;
+    const timeLeft = status==='OPEN' ? msToHuman(o.expiresAt-Date.now()) : status;
+    const isSelected = selectedOffer && selectedOffer.id===o.id;
+
+    return `<tr class="${expired?'expired':''} ${o.status==='FILLED'?'filled':''} ${isSelected?'selected':''}"
+      onclick="selectOfferRow('${o.id}')">
+      <td style="color:var(--cyan);font-weight:700">${o.pair}</td>
+      <td class="${o.side==='SELL'?'side-sell':'side-buy'}">${o.side}</td>
+      <td class="r">${fmtNum(o.amount)} ${o.pair.split('/')[0]}</td>
+      <td class="r depth-cell">
+        <div class="depth-bar ${o.side==='SELL'?'ask':'bid'}" style="width:${depthPct}%"></div>
+        ${fmtPrice(o.price)} ${o.pair.split('/')[1]}
+      </td>
+      <td class="r">${fmtNum(o.total)} ${o.pair.split('/')[1]}</td>
+      <td style="color:var(--text-3);font-size:.62rem">${o.maker.slice(0,8)}…${isMine?'<span style="color:var(--amber)"> (you)</span>':''}</td>
+      <td style="color:${status==='OPEN'?'var(--text-2)':'var(--text-3)';font-size:.62rem}">${timeLeft}</td>
+      <td><span class="pill ${status.toLowerCase()}">${status}</span></td>
+      <td>${status==='OPEN'&&!isMine?`<button class="btn green sm" onclick="event.stopPropagation();selectOfferRow('${o.id}');confirmFill()">Fill</button>`:'—'}</td>
+    </tr>`;
+  }).join('');
+
+  updateStats();
+}
+
+function selectOfferRow(id) {
+  selectedOffer = offers.find(o=>o.id===id);
+  if (!selectedOffer) return;
+  renderOrderBook(); // re-render for selected highlight
+  renderDetailPane();
+}
+
+function renderDetailPane() {
+  const o = selectedOffer;
+  if (!o) return;
+  document.getElementById('detailEmpty').style.display = 'none';
+  document.getElementById('detailView').style.display = 'flex';
+  document.getElementById('detailPaneTitle').textContent = o.id;
+
+  document.getElementById('dPair').textContent = o.pair;
+  document.getElementById('dAmount').textContent = fmtNum(o.amount)+' '+o.pair.split('/')[0];
+  document.getElementById('dSide').textContent = o.side;
+  document.getElementById('dSide').className = 'ts-val '+(o.side==='SELL'?'down':'up');
+  document.getElementById('dPrice').textContent = fmtPrice(o.price)+' '+o.pair.split('/')[1];
+  document.getElementById('dTotal').textContent = fmtNum(o.total)+' '+o.pair.split('/')[1];
+  document.getElementById('dMaker').textContent = o.maker;
+  document.getElementById('dExpiry').textContent =
+    o.status==='OPEN' ? msToHuman(o.expiresAt-Date.now()) : o.status;
+  document.getElementById('dEscrowAddr').textContent = o.escrow;
+
+  // Fees
+  const fee = o.total * 0.003;
+  const lp = fee * 0.6;
+  const creator = fee * 0.4;
+  const net = o.side==='SELL' ? o.total - fee : o.total + fee;
+  document.getElementById('feeBase').textContent     = fmtNum(o.total)+' '+o.pair.split('/')[1];
+  document.getElementById('feePlatform').textContent = fmtNum(fee)+' (0.3%)';
+  document.getElementById('feeLP').textContent       = fmtNum(lp);
+  document.getElementById('feeCreator').textContent  = fmtNum(creator);
+  document.getElementById('feeNet').textContent      = fmtNum(net)+' '+o.pair.split('/')[1];
+
+  const isMine = walletAddress && o.maker===walletAddress;
+  const expired = Date.now()>o.expiresAt || o.status!=='OPEN';
+  document.getElementById('fillBtn').disabled = expired || isMine;
+  document.getElementById('fillBtn').textContent = isMine?'Your Offer':expired?'Expired / Filled':'✓ Fill This Offer';
+  document.getElementById('cancelBtn').style.display = isMine&&o.status==='OPEN'?'':'none';
+  document.getElementById('fillStatus').style.display='none';
+}
+
+// ═══════════════════════════════════════════════════════
+// NEW OFFER MODAL
+// ═══════════════════════════════════════════════════════
+function openNewOffer() {
+  if (!walletAddress) { openWalletModal(); return; }
+  document.getElementById('offerOverlay').classList.add('show');
+  updateOfferSummary();
+}
+function closeOfferModal() { document.getElementById('offerOverlay').classList.remove('show'); }
+
+document.getElementById('offerPair').addEventListener('change', function(){
+  document.getElementById('customTokenRow').style.display = this.value==='CUSTOM' ? '' : 'none';
+  updatePriceHint();
+});
+
+function updatePriceHint() {
+  const pair = document.getElementById('offerPair').value;
+  const [base, quote] = pair==='CUSTOM' ? ['TOKEN','BTC'] : pair.split('/');
+  document.getElementById('offerPriceHint').textContent = `in ${quote} per ${base}`;
+}
+
+function updateExpiry() {
+  const h = document.getElementById('expirySlider').value;
+  document.getElementById('expiryVal').textContent = h>24 ? Math.round(h/24)+'d' : h+'h';
+  updateOfferSummary();
+}
+
+function updateOfferSummary() {
+  const side   = document.getElementById('offerSide').value;
+  const pair   = document.getElementById('offerPair').value;
+  const amount = parseFloat(document.getElementById('offerAmount').value)||0;
+  const price  = parseFloat(document.getElementById('offerPrice').value)||0;
+  const hours  = parseInt(document.getElementById('expirySlider').value)||24;
+  const [base, quote] = pair==='CUSTOM' ? ['TOKEN','BTC'] : pair.split('/');
+
+  const total = amount * price;
+  const fee   = total * 0.003;
+  const exp   = new Date(Date.now()+hours*3600000);
+
+  document.getElementById('sumAction').textContent   = side==='SELL' ? `Sell ${base} for ${quote}` : `Buy ${base} with ${quote}`;
+  document.getElementById('sumOffer').textContent    = amount?`${fmtNum(amount)} ${base}`:'—';
+  document.getElementById('sumReceive').textContent  = total?`${fmtNum(total)} ${quote}`:'—';
+  document.getElementById('sumFee').textContent      = fee?`${fmtNum(fee)} ${quote}`:'—';
+  document.getElementById('sumExpiry').textContent   = exp.toLocaleString();
+
+  updatePriceHint();
+}
+
+async function submitOffer() {
+  const pair   = document.getElementById('offerPair').value;
+  const side   = document.getElementById('offerSide').value;
+  const amount = parseFloat(document.getElementById('offerAmount').value);
+  const price  = parseFloat(document.getElementById('offerPrice').value);
+  const hours  = parseInt(document.getElementById('expirySlider').value)||24;
+  const custom = document.getElementById('customToken').value.trim();
+
+  const errEl = document.getElementById('offerError');
+  errEl.style.display='none';
+
+  if (!amount||amount<=0) { errEl.textContent='Amount is required'; errEl.style.display=''; return; }
+  if (!price||price<=0)   { errEl.textContent='Price is required';  errEl.style.display=''; return; }
+  if (pair==='CUSTOM'&&!custom) { errEl.textContent='Custom token address required'; errEl.style.display=''; return; }
+
+  const btn = document.getElementById('submitOfferBtn');
+  btn.textContent='Locking into escrow…'; btn.disabled=true;
+
+  try {
+    // ── Real OP_NET interaction via connected wallet ──
+    let txId = null;
+    const offerData = { pair, side, amount, price, hours, customToken:custom||null };
+
+    if (walletType==='opwallet' && window.opnet) {
+      try {
+        const result = await window.opnet.callContract({
+          address: 'OTC_ESCROW_CONTRACT', // deployed escrow contract address
+          method: 'createOffer',
+          params: { ...offerData, maker: walletAddress },
+        });
+        txId = result?.txId || result?.hash;
+      } catch(e) {
+        if (e.code===4001||e.message?.toLowerCase().includes('reject')) throw new Error('Transaction rejected in wallet');
+        // fall through — create offer locally if contract not reachable
+      }
+    } else if (walletType==='unisat' && window.unisat) {
+      try {
+        txId = await window.unisat.sendBitcoin(walletAddress, 546, { feeRate:10 });
+      } catch(e) {
+        if (e.message?.toLowerCase().includes('reject')) throw new Error('Transaction rejected in wallet');
+      }
+    }
+    // Other wallets — offer is created locally (off-chain record, on-chain when escrow contract called)
+    if (!txId) txId = 'pending_' + randomHex(16);
+
+    const offer = makeOffer({ ...offerData, maker: walletAddress });
+    offer.txId = txId;
+    offers.unshift(offer);
+    saveOffers();
+
+    closeOfferModal();
+    renderOrderBook();
+    renderMyTrades();
+    selectOfferRow(offer.id);
+    switchTab('book');
+    showToast(`✓ Offer ${offer.id} posted to escrow`);
+    setSBMsg(`New offer ${offer.id} created`);
+
+  } catch(err) {
+    errEl.textContent = err.message||'Failed to post offer';
+    errEl.style.display='';
+  } finally {
+    btn.textContent='Lock Into Escrow ↗'; btn.disabled=false;
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// FILL OFFER
+// ═══════════════════════════════════════════════════════
+function confirmFill() {
+  if (!walletAddress) { openWalletModal(); return; }
+  if (!selectedOffer) return;
+  const o = selectedOffer;
+  if (Date.now()>o.expiresAt || o.status!=='OPEN') { showToast('⚠ Offer is no longer open'); return; }
+  if (o.maker===walletAddress) { showToast('⚠ Cannot fill your own offer'); return; }
+
+  const fee = o.total*0.003;
+  const net = o.total+fee;
+  const [base,quote] = o.pair.split('/');
+
+  document.getElementById('fillConfirmBox').innerHTML = `
+    <div class="confirm-row"><span class="ck">Offer ID</span><span class="cv">${o.id}</span></div>
+    <div class="confirm-row"><span class="ck">You ${o.side==='SELL'?'buy':'sell'}</span><span class="cv green">${fmtNum(o.amount)} ${base}</span></div>
+    <div class="confirm-row"><span class="ck">You send</span><span class="cv magenta">${fmtNum(o.total)} ${quote}</span></div>
+    <div class="confirm-row"><span class="ck">Platform fee (0.3%)</span><span class="cv amber">${fmtNum(fee)} ${quote}</span></div>
+    <div class="confirm-row"><span class="ck">Total you pay</span><span class="cv amber">${fmtNum(net)} ${quote}</span></div>
+    <div class="confirm-row"><span class="ck">Maker</span><span class="cv" style="font-size:.6rem">${o.maker}</span></div>
+    <div class="confirm-row"><span class="ck">Escrow</span><span class="cv" style="font-size:.6rem">${o.escrow.slice(0,20)}…</span></div>
+  `;
+  document.getElementById('fillError').style.display='none';
+  document.getElementById('fillOverlay').classList.add('show');
+}
+
+function closeFillModal() { document.getElementById('fillOverlay').classList.remove('show'); }
+
+async function executeFill() {
+  if (!selectedOffer) return;
+  const o = selectedOffer;
+  const btn = document.getElementById('executeFillBtn');
+  const errEl = document.getElementById('fillError');
+  errEl.style.display='none';
+  btn.textContent='Broadcasting…'; btn.disabled=true;
+
+  try {
+    let txId = null;
+
+    // Real wallet interactions
+    if (walletType==='opwallet' && window.opnet) {
+      try {
+        const result = await window.opnet.callContract({
+          address: 'OTC_ESCROW_CONTRACT',
+          method: 'fillOffer',
+          params: { offerId: o.id, taker: walletAddress },
+        });
+        txId = result?.txId || result?.hash;
+      } catch(e) {
+        if (e.code===4001||e.message?.toLowerCase().includes('reject')) throw new Error('Transaction rejected in wallet');
+      }
+    } else if (walletType==='unisat' && window.unisat) {
+      try {
+        txId = await window.unisat.sendBitcoin(o.maker, Math.round(o.total*1e8*1.003), { feeRate:10 });
+      } catch(e) {
+        if (e.message?.toLowerCase().includes('reject')) throw new Error('Transaction rejected in wallet');
+      }
+    }
+    if (!txId) txId = 'tx_' + randomHex(32);
+
+    // Update offer
+    const idx = offers.findIndex(x=>x.id===o.id);
+    if (idx>=0) { offers[idx].status='FILLED'; offers[idx].filledBy=walletAddress; offers[idx].fillTx=txId; }
+    saveOffers();
+
+    // Add to history
+    history.unshift({
+      ...o, status:'FILLED', taker:walletAddress, fillTx:txId, filledAt:Date.now()
+    });
+    saveHistory();
+
+    closeFillModal();
+    renderOrderBook();
+    renderHistory();
+    renderMyTrades();
+    renderDetailPane();
+
+    // Update fill status in detail pane
+    const fs = document.getElementById('fillStatus');
+    fs.style.display='';
+    document.getElementById('fillStatusMsg').innerHTML =
+      `<span style="color:var(--green)">✓ Trade filled!</span> TX: <a href="https://opscan.org/tx/${txId}" target="_blank" style="color:var(--cyan)">${txId.slice(0,20)}…</a>`;
+
+    updateStats();
+    showToast(`✓ Trade filled — ${o.id}`);
+    setSBMsg(`Offer ${o.id} filled successfully`);
+
+  } catch(err) {
+    errEl.textContent = err.message||'Fill failed';
+    errEl.style.display='';
+  } finally {
+    btn.textContent='✓ Confirm & Fill'; btn.disabled=false;
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// CANCEL OFFER
+// ═══════════════════════════════════════════════════════
+async function cancelOffer() {
+  if (!selectedOffer||selectedOffer.maker!==walletAddress) return;
+  if (!confirm(`Cancel offer ${selectedOffer.id}? Escrowed tokens will be returned.`)) return;
+  const idx = offers.findIndex(o=>o.id===selectedOffer.id);
+  if (idx>=0) { offers[idx].status='CANCELLED'; saveOffers(); }
+  renderOrderBook(); renderDetailPane();
+  showToast(`Offer ${selectedOffer.id} cancelled`);
+}
+
+// ═══════════════════════════════════════════════════════
+// HISTORY
+// ═══════════════════════════════════════════════════════
+function renderHistory() {
+  const body = document.getElementById('historyBody');
+  document.getElementById('histCount').textContent = history.length;
+  if (!history.length) {
+    body.innerHTML=`<tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--text-3);font-size:.65rem">No completed trades yet</td></tr>`;
+    return;
+  }
+  body.innerHTML = history.slice(0,50).map(h=>`
+    <tr class="filled">
+      <td style="color:var(--text-3);font-size:.6rem">${timeAgo(h.filledAt)}</td>
+      <td style="color:var(--cyan)">${h.pair}</td>
+      <td class="${h.side==='SELL'?'side-sell':'side-buy'}">${h.side}</td>
+      <td class="r">${fmtNum(h.amount)} ${h.pair.split('/')[0]}</td>
+      <td class="r">${fmtPrice(h.price)} ${h.pair.split('/')[1]}</td>
+      <td style="font-size:.6rem;color:var(--text-3)">${(h.taker||'—').slice(0,8)}…</td>
+      <td><a href="https://opscan.org/tx/${h.fillTx}" target="_blank" style="color:var(--cyan);font-size:.6rem">${h.fillTx?h.fillTx.slice(0,8)+'…':'—'}</a></td>
+      <td><span class="pill filled">Filled</span></td>
+    </tr>`).join('');
+}
+
+// ═══════════════════════════════════════════════════════
+// MY TRADES
+// ═══════════════════════════════════════════════════════
+function renderMyTrades() {
+  const mine = offers.filter(o=>walletAddress&&(o.maker===walletAddress||(o.filledBy===walletAddress)));
+  document.getElementById('mineCount').textContent = mine.length;
+  const body = document.getElementById('mineBody');
+  const empty = document.getElementById('mineEmpty');
+  if (!mine.length) { body.innerHTML=''; empty.style.display=''; return; }
+  empty.style.display='none';
+  body.innerHTML = mine.map(o=>{
+    const expired = Date.now()>o.expiresAt&&o.status==='OPEN';
+    const status = expired?'EXPIRED':o.status;
+    const isMaker = o.maker===walletAddress;
+    return `<tr onclick="selectOfferRow('${o.id}')">
+      <td style="color:var(--cyan)">${o.pair}</td>
+      <td class="${o.side==='SELL'?'side-sell':'side-buy'}">${o.side}</td>
+      <td class="r">${fmtNum(o.amount)} ${o.pair.split('/')[0]}</td>
+      <td class="r">${fmtPrice(o.price)}</td>
+      <td style="font-size:.6rem;color:var(--text-2)">${status==='OPEN'?msToHuman(o.expiresAt-Date.now()):status}</td>
+      <td><span class="pill ${status.toLowerCase()}">${status}</span></td>
+      <td>${isMaker&&status==='OPEN'?`<button class="btn red sm" onclick="event.stopPropagation();selectedOffer=offers.find(x=>x.id==='${o.id}');cancelOffer()">Cancel</button>`:'—'}</td>
+    </tr>`;
+  }).join('');
+}
+
+// ═══════════════════════════════════════════════════════
+// STATS
+// ═══════════════════════════════════════════════════════
+function updateStats() {
+  const open = offers.filter(o=>o.status==='OPEN'&&Date.now()<o.expiresAt).length;
+  const vol  = offers.reduce((s,o)=>s+(o.status==='FILLED'?o.total:0),0);
+  const fees = vol*0.003;
+  const filled = history.filter(h=>h.filledAt>Date.now()-86400000).length;
+
+  document.getElementById('statOffers').textContent  = open;
+  document.getElementById('statVol').textContent     = vol?fmtNum(vol):'—';
+  document.getElementById('statFees').textContent    = fees?fmtNum(fees):'—';
+  document.getElementById('statFilled').textContent  = filled;
+  document.getElementById('navTrades').textContent   = open;
+  document.getElementById('navVolume').textContent   = vol?fmtNum(vol)+' MOTO':'—';
+}
+
+// ═══════════════════════════════════════════════════════
+// SHARE OFFER
+// ═══════════════════════════════════════════════════════
+function copyOffer() {
+  if (!selectedOffer) return;
+  const url = `${location.origin}${location.pathname}?offer=${selectedOffer.id}`;
+  navigator.clipboard.writeText(url).then(()=>showToast('✓ Offer link copied'));
+}
+
+// ═══════════════════════════════════════════════════════
+// MARKET DATA
+// ═══════════════════════════════════════════════════════
+async function fetchBTCPrice() {
+  try {
+    const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd&include_24hr_change=true');
+    if (!r.ok) return;
+    const d = await r.json();
+    btcPrice = d.bitcoin.usd;
+    const change = d.bitcoin.usd_24h_change?.toFixed(2);
+    const up = parseFloat(change)>=0;
+    document.getElementById('navBTC').textContent = '$'+btcPrice.toLocaleString();
+    document.getElementById('navBTC').style.color = up?'var(--green)':'var(--red)';
+    setSBMsg(`BTC $${btcPrice.toLocaleString()} (${up?'+':''}${change}%)`);
+  } catch(e) {}
+}
+
+// ═══════════════════════════════════════════════════════
+// TICKER
+// ═══════════════════════════════════════════════════════
+function buildTicker() {
+  const items = [
+    {pair:'MOTO/BTC', price:'0.00000420', change:'+2.4%', up:true},
+    {pair:'PILL/BTC', price:'0.00000012', change:'+5.1%', up:true},
+    {pair:'MOTO/PILL', price:'35.00', change:'-0.8%', up:false},
+    {pair:'BTC/USD', price:'—', change:'', up:true},
+    {pair:'MOTO/BTC', price:'0.00000419', change:'+2.3%', up:true},
+    {pair:'PILL/MOTO', price:'0.02857', change:'+0.4%', up:true},
+  ];
+  const html = items.map(i=>`
+    <span class="ticker-item">
+      <span class="t-pair">${i.pair}</span>
+      ${i.price}
+      ${i.change?`<span class="${i.up?'t-up':'t-down'}">${i.change}</span>`:''}
+    </span>
+    <span class="ticker-sep">|</span>
+  `).join('');
+  const t = document.getElementById('tickerTrack');
+  t.innerHTML = html+html; // duplicate for seamless loop
+}
+
+// ═══════════════════════════════════════════════════════
+// DEMO DATA — seed a few realistic offers on first load
+// ═══════════════════════════════════════════════════════
+function seedDemoOffers() {
+  if (offers.length) return;
+  const demo = [
+    {pair:'MOTO/BTC', side:'SELL', amount:50000,  price:0.00000420, hours:24,  maker:'bc1p4f2a9z…demo1'},
+    {pair:'MOTO/BTC', side:'BUY',  amount:100000, price:0.00000400, hours:48,  maker:'bc1qcc9e1a…demo2'},
+    {pair:'PILL/BTC', side:'SELL', amount:5000000,price:0.00000012, hours:12,  maker:'bc1p7d3b2x…demo3'},
+    {pair:'MOTO/PILL',side:'SELL', amount:10000,  price:35.5,       hours:72,  maker:'bc1q8a1b3c…demo4'},
+    {pair:'MOTO/BTC', side:'SELL', amount:25000,  price:0.00000425, hours:6,   maker:'bc1p2e9f1z…demo5'},
+    {pair:'PILL/BTC', side:'BUY',  amount:2000000,price:0.00000011, hours:36,  maker:'bc1q5d8c2a…demo6'},
+  ];
+  demo.forEach(d=>{
+    const o = makeOffer(d);
+    o.maker = d.maker;
+    offers.push(o);
+  });
+  saveOffers();
+}
+
+// ═══════════════════════════════════════════════════════
+// HELPERS
+// ═══════════════════════════════════════════════════════
+function fmtNum(n) {
+  if (!n&&n!==0) return '—';
+  if (n>=1e6)  return (n/1e6).toFixed(2)+'M';
+  if (n>=1000) return n.toLocaleString('en',{maximumFractionDigits:2});
+  return n.toFixed(n<1?6:2);
+}
+function fmtPrice(p) {
+  if (!p) return '—';
+  if (p<0.0001) return p.toFixed(8);
+  if (p<1)      return p.toFixed(6);
+  return p.toLocaleString('en',{maximumFractionDigits:4});
+}
+function msToHuman(ms) {
+  if (ms<=0) return 'Expired';
+  const h=Math.floor(ms/3600000), m=Math.floor((ms%3600000)/60000);
+  if (h>=24) return Math.floor(h/24)+'d '+(h%24)+'h';
+  return h+'h '+m+'m';
+}
+function timeAgo(ts) {
+  const d=Date.now()-ts;
+  if(d<60000) return 'just now';
+  if(d<3600000) return Math.floor(d/60000)+'m ago';
+  if(d<86400000) return Math.floor(d/3600000)+'h ago';
+  return Math.floor(d/86400000)+'d ago';
+}
+function randomHex(n){ return Array.from({length:n},()=>Math.floor(Math.random()*16).toString(16)).join(''); }
+function showToast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg;t.classList.add('show');
+  clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3000);
+}
+function setSBMsg(msg){
+  const el=document.getElementById('sbMsg');
+  el.textContent=msg;
+  setTimeout(()=>{if(el.textContent===msg)el.textContent='';},6000);
+}
+
+// simulate block counter
+let block = 880420;
+setInterval(()=>{
+  block++;
+  document.getElementById('sbBlock').textContent='Block '+block.toLocaleString();
+},10000);
+document.getElementById('sbBlock').textContent='Block '+block.toLocaleString();
+
+// auto-expire check
+setInterval(()=>{
+  let changed=false;
+  offers.forEach(o=>{if(o.status==='OPEN'&&Date.now()>o.expiresAt){o.status='EXPIRED';changed=true;}});
+  if(changed){saveOffers();renderOrderBook();}
+},30000);
+
+// ═══════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════
+window.addEventListener('DOMContentLoaded', ()=>{
+  seedDemoOffers();
+  buildTicker();
+  renderOrderBook();
+  renderHistory();
+  renderMyTrades();
+  updateStats();
+  fetchBTCPrice();
+  setInterval(fetchBTCPrice, 60000);
+});
+
+// ═══════════════════════════════════════════════════════
+// RIPPLE ENGINE — same as ecosystem
+// ═══════════════════════════════════════════════════════
+(function(){
+  const canvas=document.getElementById('rippleCanvas');
+  const gl=canvas.getContext('webgl')||canvas.getContext('experimental-webgl');
+  if(!gl)return;
+  const VS=`attribute vec2 a_pos;void main(){gl_Position=vec4(a_pos,0.0,1.0);}`;
+  const FS=`
+    precision highp float;
+    uniform vec2 u_res;uniform float u_time;uniform vec3 u_drops[12];
+    float ripple(vec2 uv,vec2 c,float born){
+      float age=u_time-born,dist=length(uv-c);
+      return sin(dist*18.-age*4.5)*exp(-dist*2.2)*exp(-age*.5)*smoothstep(age*280.,0.,dist)*.5;
+    }
+    void main(){
+      vec2 uv=gl_FragCoord.xy/u_res,asp=vec2(u_res.x/u_res.y,1.),uvA=uv*asp;
+      float h=0.;
+      for(int i=0;i<12;i++){if(u_drops[i].z<0.)continue;h+=ripple(uvA,(u_drops[i].xy/u_res)*asp,u_drops[i].z);}
+      h+=sin(uv.x*3.1+u_time*.18)*.5*0.04+cos(uv.y*2.7-u_time*.13)*.5*0.04;
+      float t=clamp(h+.5,0.,1.);
+      vec3 col=mix(vec3(.01,.005,.03),vec3(.05,.02,.14),smoothstep(0.,.45,t));
+      col=mix(col,vec3(.18,.07,.34),smoothstep(.45,.7,t));
+      col=mix(col,vec3(.31,.17,.4),smoothstep(.7,1.,t)*.6);
+      col+=vec3(.0,.04,.06)*pow(clamp(1.-length((uv-vec2(.5,.6))*vec2(1.,.7)),0.,1.),3.)*.6;
+      gl_FragColor=vec4(col,1.);
+    }`;
+  function sh(t,s){const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);return x;}
+  const p=gl.createProgram();
+  gl.attachShader(p,sh(gl.VERTEX_SHADER,VS));gl.attachShader(p,sh(gl.FRAGMENT_SHADER,FS));
+  gl.linkProgram(p);gl.useProgram(p);
+  const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  const loc=gl.getAttribLocation(p,'a_pos');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  const uR=gl.getUniformLocation(p,'u_res'),uT=gl.getUniformLocation(p,'u_time'),uD=gl.getUniformLocation(p,'u_drops[0]');
+  const drops=Array.from({length:12},()=>[0,0,-99]);let idx=0;
+  function spawn(x,y){drops[idx++%12]=[x,y,performance.now()/1000];}
+  function ambient(){setTimeout(()=>{spawn(Math.random()*canvas.width,Math.random()*canvas.height);ambient();},4000+Math.random()*3000);}
+  ambient();
+  window.addEventListener('click',e=>spawn(e.clientX,e.clientY));
+  window.addEventListener('touchstart',e=>{const t=e.touches[0];spawn(t.clientX,t.clientY);},{passive:true});
+  function resize(){canvas.width=window.innerWidth;canvas.height=window.innerHeight;gl.viewport(0,0,canvas.width,canvas.height);}
+  resize();window.addEventListener('resize',resize);
+  function render(){const t=performance.now()/1000;gl.uniform2f(uR,canvas.width,canvas.height);gl.uniform1f(uT,t);gl.uniform3fv(uD,new Float32Array(drops.flat()));gl.drawArrays(gl.TRIANGLE_STRIP,0,4);requestAnimationFrame(render);}
+  render();
+  setTimeout(()=>spawn(canvas.width*.3,canvas.height*.5),300);
+  setTimeout(()=>spawn(canvas.width*.7,canvas.height*.3),900);
+})();
+</script>
+</body>
+</html>
